@@ -1,0 +1,50 @@
+# 月次の更新記録を main にマージし、リポジトリの活動を維持する。
+# main の保護ルールで bot の push が禁止されている場合は失敗する。
+name: Monthly repository activity
+
+on:
+  schedule:
+    # 毎月1日 09:17（日本時間 / UTC 00:17）
+    - cron: "17 0 1 * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: monthly-repository-activity
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Create and merge monthly activity commit
+        shell: bash
+        run: |
+          set -euo pipefail
+          month=$(TZ=Asia/Tokyo date +%Y-%m)
+          activity_file=.github/monthly-activity.txt
+
+          if [[ -f "$activity_file" ]] && [[ "$(cat "$activity_file")" == "$month" ]]; then
+            echo "Activity for $month is already recorded."
+            exit 0
+          fi
+
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          branch="automation/monthly-activity-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          git switch -c "$branch"
+          printf '%s\n' "$month" > "$activity_file"
+          git add -- "$activity_file"
+          git commit -m "chore: record repository activity for $month"
+          git switch main
+          git merge --no-ff "$branch" -m "chore: merge monthly activity for $month"
+          # main が並行して更新された場合は上書きせず失敗させる。再実行で再取得する。
+          git push origin HEAD:main
